@@ -1,0 +1,1 @@
+{"functions":{"api/index.js":{"maxDuration":60}},"rewrites":[{"destination":"/api/index?__path=$1","source":"/(.*)"}]}
