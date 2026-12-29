@@ -2858,7 +2858,7 @@ async function fillReleasePosters(items){
      unknown-provenance anime art may be a manga cover. */
   const missing=items.filter(x=>x&&x.title&&(!x.poster||x.type==="anime")).slice(0,40);
   await mapLimit(missing,6,async x=>{
-    const cleanPin=cleanPosterPin(x.title,x.year||null,x.type||"movie",null);
+    const cleanPin=cleanPosterPin(x.title,x.year||null,x.type||"movie",{director:x.director||(x.directors||[]).join("|"),limitedReleaseDate:x.limitedReleaseDate||x.limitedIso||null});
     if(cleanPin){ x.poster=cleanPin.poster; x.posterSource="clean-official-poster";
       x.posterBand=cleanPin.band; x.posterBlur=false; x.posterWidth=cleanPin.width; return; }
     const ov=POSTER_OVERRIDES[normT(x.title)];
@@ -4045,9 +4045,19 @@ export const CLEAN_POSTER_PINS=[
 export function cleanPosterPin(title,year,type,identity){
  const want=/^(tv|series|episode|show)$/i.test(type||"")?"series":(type||"movie");
  const directors=String(identity?.director||"").split(/[|;]/).map(v=>normU(v)).filter(Boolean);
- const pin=CLEAN_POSTER_PINS.find(p=>normU(p.title)===normU(title)
-  &&Number(year)===p.year&&want===p.type
-  &&(!directors.length||directors.includes(normU(p.director))));
+ const limitedYear=Number(String(identity?.limitedReleaseDate||identity?.limitedIso||"").slice(0,4))||null;
+ /* Work year, never release-scope year: a wide-expansion label
+    (Artificial 2027) missed the 2026 pin and Save/Delete won.
+    Shifted ±1 needs corroboration (limited opening in pin year
+    or pinned director); adjacent same-name alone never matches.
+    A supplied contradictory director always rejects. */
+ const pin=CLEAN_POSTER_PINS.find(p=>{
+  if(normU(p.title)!==normU(title)||want!==p.type) return false;
+  if(directors.length&&!directors.includes(normU(p.director))) return false;
+  const y=Number(year)||null;
+  if(y===p.year) return true;
+  if(!y||Math.abs(y-p.year)>1) return false;
+  return limitedYear===p.year||directors.includes(normU(p.director)); });
  return pin?{ok:true,source:"clean-official-poster",title,year:pin.year,
   poster:pin.poster,band:pin.band,width:pin.width,height:pin.height,
   ratio:pin.width/pin.height,blur:false,complete:true,partial:false,
@@ -5080,7 +5090,14 @@ export function applyCardEnrichment(item,posterRes,ratingsRes){
     card that had none may replace feed art in the payload. A
     barred unproven pick is NOT attached: the client must never
     seal it, and the next payload/batch retries the decision. */
- if(posterRes?.poster&&(posterRes.blur||(band!=null&&band<=0.012)||!item.poster)){
+ const _pin=cleanPosterPin(item.title,item.year||null,item.type||"movie",
+   {director:item.director||(item.directors||[]).join("|"),
+    limitedReleaseDate:item.limitedReleaseDate||item.limitedIso||null});
+ const _weaker=item.posterBand!=null&&item.posterBand<=0.012
+   &&band!=null&&band>item.posterBand;
+ if(posterRes?.poster&&!_weaker
+   &&!(_pin&&posterRes.poster!==_pin.poster)
+   &&(posterRes.blur||(band!=null&&band<=0.012)||!item.poster)){
    item.poster=posterRes.poster;
    /* Band is attached ONLY for a decided winner (frame-true or
       proven blur). Barred art filling an empty card paints as
@@ -5175,7 +5192,9 @@ async function enrichCardItems(items,env,budgetMs=9000,opts={}){
  const race=(p,ms)=>Promise.race([p.catch(()=>null),
    new Promise(res=>setTimeout(()=>res(null),Math.max(250,ms)))]);
  const identityOf=x=>({imdbId:/^tt\d+$/.test(String(x.imdbId||x.ext?.imdb||""))?(x.imdbId||x.ext.imdb):null,
-   director:null,runtime:null,date:x.releaseDate||null,
+   director:x.director||(Array.isArray(x.directors)?x.directors.map(d=>typeof d==="string"?d:d?.name).filter(Boolean).join("|"):null),
+   limitedReleaseDate:x.limitedReleaseDate||x.limitedIso||null,
+   runtime:null,date:x.releaseDate||null,
    anim:(x.type||"movie")==="anime"?true:null});
  todo.forEach(x=>{ x._enrichTriedAt=Date.now(); });
  const posterPhase=()=>Promise.all(todo.map(async x=>{
