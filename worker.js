@@ -842,11 +842,17 @@ export const SHARED_CACHE_PATHS=new Set(["/search","/releases","/news","/news-ar
   "/trending","/awards","/boxoffice","/onthisday","/poster","/trailer","/where",
   "/ratings-lookup","/title-info","/person","/episodes","/translate","/genre",
   "/reviews","/related","/cards","/detail"]);
+export const POSTER_POLICY_EPOCH="2026-12-29-latest-official-corroborated";
 export function sharedCacheKey(requestUrl){
   const u=new URL(requestUrl), params=[...u.searchParams.entries()]
     .filter(([k])=>!["refresh","debug","shadow","_"].includes(k))
     .sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
   u.search=""; for(const [k,v] of params) u.searchParams.append(k,v);
+  /* Poster-bearing decisions must not outlive the policy that made
+     them: a policy change busts the shared decision cache once,
+     generally, instead of serving the old pick for its full TTL. */
+  if(["/poster","/cards","/releases","/trending","/awards","/boxoffice","/onthisday","/genre","/related","/detail"].includes(u.pathname.replace(/\/+$/,"")))
+    u.searchParams.append("mmzPosterPolicy",POSTER_POLICY_EPOCH);
   return u.toString();
 }
 /* DETAIL BUNDLE (2026-12-28, Ahmad Ray Gunn detail: ratings
@@ -4196,7 +4202,15 @@ export const tmdbPosterBand=ratio=>ratio>0?1-Math.min(ratio,2/3)/Math.max(ratio,
    the safeguards: same proven work (caller fetched by id),
    true 2:3, same language tier (English, then textless, then
    original language, then other), same quality tier, and clean
-   art (UI-screenshot names rejected outright). A newer foreign,
+   art (UI-screenshot names rejected outright). Recency alone
+   does not prove OFFICIAL: TMDB uploads are community art, so a
+   newly added poster (Harry Potter 2026-12-29: book-cover-like
+   castle art, 1 vote) must be corroborated — primary
+   poster_path or a meaningful community vote (>=5) — before it
+   may demote a corroborated primary/voted poster. Among equally
+   corroborated (or equally uncorroborated) art, latest wins, so
+   a genuinely new official poster still becomes the default
+   once TMDB/community corroborates it. A newer foreign,
    barred, tiny or UI-motif poster never demotes the famous
    primary; with no recency evidence the primary/voted poster
    stays exactly as before. */
@@ -4232,7 +4246,11 @@ export function pickTmdbPoster(posters,primaryPath=null,opts={}){
   if(fa===0&&langRank(a.iso_639_1)!==langRank(b.iso_639_1))
     return langRank(a.iso_639_1)-langRank(b.iso_639_1); /* English, textless, original */
   if(quality(a)!==quality(b)) return quality(a)-quality(b);
-  if(fa===0&&a.addedAt!==b.addedAt) return b.addedAt-a.addedAt; /* latest official */
+  if(fa===0&&a.addedAt!==b.addedAt){
+   const trusted=x=>(primaryPath&&x.file_path===primaryPath)||(x.vote_count||0)>=5;
+   if(trusted(a)!==trusted(b)) return trusted(a)?-1:1; /* uncorroborated upload never demotes corroborated art */
+   return b.addedAt-a.addedAt; /* latest official, equally corroborated */
+  }
   /* No recency evidence: famous poster before merely larger art
      (primary poster_path, then meaningful community vote). */
   const pa=primaryPath&&a.file_path===primaryPath?0:1, pb=primaryPath&&b.file_path===primaryPath?0:1;
